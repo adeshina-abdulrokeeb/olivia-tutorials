@@ -1,5 +1,5 @@
 // Nova: the study assistant. Chooses a model, streams replies, and falls back when one is busy.
-import { PROVIDERS, stream, err } from './llm.mjs';
+import { PROVIDERS, stream, err } from './llm.mjs?v=3';
 const server = fetch('api/ai').then(r => r.ok && /json/.test(r.headers.get('content-type') || '') ? r.json() : {}).then(j => j.ready ? j : null).catch(() => null);
 const mine = () => mem.get('ai'), shared = () => store.docs.get('secrets/ai')?.d;
 const b64s = async f => { const b = await shrink(f, 1400), u = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return { type: 'image/jpeg', data: btoa(s) }; };

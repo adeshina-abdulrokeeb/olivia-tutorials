@@ -1,6 +1,6 @@
 // Class link, command palette, focus timer, periodic table, labs page and start-up
 const Class={
-  invite:as=>location.href.split('#')[0]+'#join='+mem.get('key')+(as?'&as=tutor':''),
+  invite:as=>location.origin+location.pathname+'#join='+mem.get('key')+(as?'&as=tutor':''),
   joinLink(s){const[k,q]=s.split('&'),key=decodeURIComponent(k).toUpperCase(),role=q==='as=tutor'?'tutor':'student';history.replaceState(null,'','#today');route();if(!/^[A-Z2-9-]{20,40}$/.test(key))return toast('That invite link is not complete. Ask for it again.');const go=()=>{Class.set(key,role);dialog(H`<div><h2>You are linked${role==='student'?', Olivia':''}</h2><p>${role==='student'?'Your tutor’s classes, homework and notes will appear here when you are both online. Open this site on this device each time and it stays linked.':'This device now works as the tutor’s.'}</p><div class="row"><button class="btn aur" data-act="close">Start</button></div></div>`)};mem.get('key')&&mem.get('key')!==key?sure('This device is already linked to another class. Switch to the new one?','Switch class',go):go()},
   set(key,role){mem.set('key',key);ROLE=role;mem.set('role',role);if(role==='student')Class.adopt();Net.join(key);route()},
   adopt(){for(const[p,v]of store.docs)if(p.startsWith('attempts/')&&!v.x&&v.d.role!=='student')store.set(p,{...v.d,role:'student'})}};

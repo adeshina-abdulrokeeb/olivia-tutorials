@@ -48,3 +48,7 @@ Connect an Upstash Redis store to the Vercel project. It adds `KV_REST_API_URL` 
 ## Licences
 
 Three.js, KaTeX, marked and PDF.js, DOMPurify, and the Unbounded and Onest fonts (SIL OFL) are included in `vendor/` under their own licences. Linked textbooks, slides and videos belong to their owners.
+
+## Changing the site
+
+After editing a file in `js/` or `css/`, raise the `?v=` number in `index.html` (and in the import at the top of `js/ai.js`) and the version in `sw.js`, so browsers fetch the new files at once.
