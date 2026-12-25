@@ -1,5 +1,5 @@
 // Works offline: the app shell is saved on first visit, lessons and figures as they are opened.
-const V = 'olivia-1', SHELL = ['./', 'css/app.css', 'vendor/katex.min.css', 'vendor/fonts/Unbounded.woff', 'vendor/fonts/Onest.woff', 'data/index.json', 'data/resources.json', 'vendor/three.js', ...['katex.min', 'mhchem.min', 'auto-render.min', 'marked.umd', 'purify.min'].map(f => `vendor/${f}.js`), ...['core', 'net', 'brain', 'studio', 'practice', 'views', 'classroom', 'app', 'ai', 'world', 'labs3d'].map(f => `js/${f}.js`), 'js/llm.mjs', 'icons/icon.svg'];
+const V = 'olivia-2', SHELL = ['./', 'css/app.css', 'vendor/katex.min.css', 'vendor/fonts/Unbounded.woff', 'vendor/fonts/Onest.woff', 'data/index.json', 'data/resources.json', 'vendor/three.js', ...['katex.min', 'mhchem.min', 'auto-render.min', 'marked.umd', 'purify.min'].map(f => `vendor/${f}.js`), ...['core', 'net', 'brain', 'studio', 'practice', 'views', 'classroom', 'app', 'ai', 'world', 'labs3d'].map(f => `js/${f}.js`), 'js/llm.mjs', 'icons/icon.svg'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== V).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

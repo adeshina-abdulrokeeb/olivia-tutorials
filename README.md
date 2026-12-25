@@ -21,7 +21,7 @@ No build step and no framework. The `index.html` in this folder is the whole app
 2. Send the invite link privately. The other device opens it once and stays linked.
 3. Set the timetable on **Today**, then open the class.
 
-Work is saved on each device and syncs directly between the two whenever both are online. Messages used to find each other pass through the public PeerJS server, encrypted with the class key. Keep the invite link private: anyone who has it can join.
+Work is saved on each device and syncs directly between the two whenever both are online. To find each other, the devices send short messages through four free public servers (PeerJS, EMQX, HiveMQ and Mosquitto) at once, encrypted with the class key. Any one of them is enough. Keep the invite link private: anyone who has it can join.
 
 ## Turn on the AI
 
