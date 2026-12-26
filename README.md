@@ -2,7 +2,7 @@
 
 I tutor a first-year student called Olivia in maths, chemistry and physics. Our classes were going to be spread over a video call, a notes folder, a chat and a pile of PDFs, so I put all of it on one site.
 
-**[Open the site](https://adeshina-abdulrokeeb.github.io/olivia-tutorials/)**. No sign-up. The lessons, labs and practice are open to anyone.
+**[Open the site](https://adeshina-abdulrokeeb.github.io/olivia-tutorials/)** ([spare address](https://olivia-tutorials.netlify.app)). No sign-up. The lessons, labs and practice are open to anyone.
 
 ![Home page](docs/home.jpg)
 
