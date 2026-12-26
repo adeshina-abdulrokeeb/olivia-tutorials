@@ -1,1 +1,22 @@
-{"cleanUrls":false,"headers":[{"source":"/(.*)","headers":[{"key":"X-Content-Type-Options","value":"nosniff"},{"key":"Referrer-Policy","value":"strict-origin-when-cross-origin"},{"key":"Permissions-Policy","value":"camera=(self), microphone=(self), display-capture=(self)"}]}]}
+{
+  "cleanUrls": false,
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(self \"https://p2p.mirotalk.com\"), microphone=(self \"https://p2p.mirotalk.com\"), display-capture=(self \"https://p2p.mirotalk.com\"), fullscreen=(self \"https://p2p.mirotalk.com\"), autoplay=(self \"https://p2p.mirotalk.com\")"
+        }
+      ]
+    }
+  ]
+}
