@@ -23,9 +23,14 @@ No build step and no framework. The `index.html` in this folder is the whole app
 
 Work is saved on each device and syncs directly between the two whenever both are online. To find each other, the devices send short messages through four free public servers (PeerJS, EMQX, HiveMQ and Mosquitto) at once, encrypted with the class key. Any one of them is enough. Keep the invite link private: anyone who has it can join.
 
-## Turn on the AI
+## The AI (Nova)
 
-**Quick way (GitHub Pages or anywhere):** Studio, AI settings, paste a key from Google Gemini, OpenAI, Anthropic, Groq or OpenRouter. It stays in that browser.
+Nova works as soon as the site opens. No key is needed.
+
+1. **On the device (`js/nova.js`)**: searches the 32 lessons, solves problems with steps (balancing, moles, pH, gas law, equations, complex roots, sequences, motion and more), draws graphs and diagrams, runs quizzes, and makes questions and cards. Works offline.
+2. **Free online model**: answers anything else and makes illustrations through the public Pollinations service. Its limits: one reply and one picture every 45 seconds, about 100 replies a day per internet connection, no uptime promise. Questions leave the device, so do not type private details. Class transcripts are never sent there.
+3. **Chrome's built-in AI**: offered in AI settings on computers that support it. Free and private.
+4. **Your own key** (Google Gemini, OpenAI, Anthropic, Groq, OpenRouter): paste it in Studio, AI settings. No waiting, longer answers, and photo reading. It stays in that browser.
 
 **Better way (Vercel):** import this repository at vercel.com/new and add these environment variables, so the key stays on the server:
 
@@ -43,7 +48,7 @@ Connect an Upstash Redis store to the Vercel project. It adds `KV_REST_API_URL` 
 
 - Some mobile networks block direct calls. Add a TURN relay under Class link, or put a Google Meet link in the timetable as backup.
 - Captions and recording work best in Chrome or Edge on a computer.
-- AI answers can be wrong. The lesson notes and the calculated questions do not use AI at run time.
+- AI answers can be wrong. The lesson notes, the step-by-step solvers and the calculated questions do not use a language model.
 
 ## Licences
 

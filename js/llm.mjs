@@ -17,6 +17,11 @@ export const PROVIDERS = {
     text: d => { if (d.type === 'error') throw err('busy', d.error?.message); return d.type === 'content_block_delta' ? d.delta.text || '' : ''; }
   },
   groq: oai('Groq', 'https://console.groq.com/keys', 'Free tier, very fast open models.', 'https://api.groq.com/openai/v1', l => [...l.filter(x => /gpt-oss-120b/.test(x)), ...l.filter(x => /llama|qwen|kimi|gpt-oss/.test(x) && !/guard|safeguard|120b/.test(x))]),
+  open: {
+    name: 'Nova online', hidden: true,
+    req: (k, m, sys, msgs, o) => ['https://text.pollinations.ai/openai', J, { model: 'openai', stream: true, messages: [...(sys ? [{ role: 'system', content: sys }] : []), ...msgs.map(x => ({ role: x.role, content: x.content }))] }],
+    text: d => { if (d.error) throw err('busy', d.error.message || d.error); return d.choices?.[0]?.delta?.content || d.choices?.[0]?.message?.content || ''; }
+  },
   openrouter: oai('OpenRouter', 'https://openrouter.ai/keys', 'One key for many models, some of them free.', 'https://openrouter.ai/api/v1', l => [...l.filter(x => /:free$/.test(x)), ...l.filter(x => /^(google\/gemini|openai\/gpt|anthropic\/claude)/.test(x))])
 };
 function claudeHead(k) { return { ...J, 'x-api-key': k, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }; }
@@ -27,17 +32,18 @@ function oai(name, get, note, base, pick) {
     text: d => { if (d.error) throw err('busy', d.error.message); return d.choices?.[0]?.delta?.content || ''; }
   };
 }
-export function err(code, detail) { const e = new Error(detail || code); e.code = code; return e; }
+export function err(code, detail, wait) { const e = new Error(detail || code); e.code = code; e.wait = wait || 0; return e; }
 async function check(r) {
   if (r.ok) return r; let t = ''; try { t = await r.text(); } catch { }
   const bad = r.status === 401 || r.status === 403 || (r.status === 400 && /api.?key/i.test(t));
-  throw err(bad ? 'key' : r.status === 429 ? 'limit' : r.status === 413 ? 'big' : r.status === 404 ? 'model' : r.status >= 500 ? 'busy' : 'request', t.slice(0, 300));
+  throw err(bad ? 'key' : r.status === 429 || r.status === 402 ? 'limit' : r.status === 413 ? 'big' : r.status === 404 ? 'model' : r.status >= 500 ? 'busy' : 'request', t.slice(0, 300), +r.headers.get('retry-after') || 0);
 }
 async function net(u, o) { try { return await fetch(u, o); } catch (e) { throw e.name === 'AbortError' ? e : err('offline', e.message); } }
 async function ask(u, o) { return (await check(await net(u, o))).json(); }
 export async function stream(provider, key, model, sys, msgs, o = {}) {
   const P = PROVIDERS[provider], [u, headers, body] = P.req(key, model, sys, msgs, o);
   const r = await check(await net(u, { method: 'POST', headers, body: JSON.stringify(body), signal: o.signal }));
+  if (/json/.test(r.headers.get('content-type') || '')) { const t = P.text(await r.json()); if (!t) throw err('refused'); o.onText?.(t, t); return t; }
   const rd = r.body.getReader(), td = new TextDecoder(); let buf = '', out = '';
   for (; ;) {
     const { done, value } = await rd.read(); buf += done ? '\n' : td.decode(value, { stream: true });

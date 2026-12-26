@@ -80,3 +80,6 @@ body.live #dock{display:none}#bwrap{position:relative;width:min(100%,calc((100vh
 video{max-width:100%}@media(max-width:600px){table{font-size:14px}th,td{padding:8px 7px}body{font-size:16px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}@media print{#sky,#bar,#dock,#veil{display:none}}
 .three .score{font-size:clamp(44px,4.6vw,64px)}#why{margin-top:18px}#why:empty{display:none}
+.nfig{margin:0 0 10px}.nfig img{width:100%;border-radius:14px;display:block}.nfig.inv{background:#fff;border-radius:14px;overflow:hidden}.nfig.inv img{padding:12px}.msg table{display:block;overflow-x:auto;font-size:15px}.msg h1{font-size:20px}.msg h2,.msg h3{font-size:16.5px;margin-top:1em}.ea{opacity:.92}#sout h1{font-size:26px}
+.msg .nfig img{max-height:46vh;object-fit:contain}
+.msg table,.msg .nfig{margin-bottom:12px}
