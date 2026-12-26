@@ -1,6 +1,7 @@
 // Storage and live connection.
 // Everything is saved on this device first. With a class key, the two devices find each other through a public
 // signalling server (messages encrypted with the class key), then talk directly over WebRTC: sync, ink, voice, video, screen, files.
+// Until that direct link is up, who-is-here, chat, board, notes and class state go through the same servers, encrypted.
 const cap={};let ROLE=mem.get('role','student');const OWNER=false;
 const DB=new Promise(r=>{try{const q=indexedDB.open('olivia',1);q.onupgradeneeded=()=>{q.result.createObjectStore('docs');q.result.createObjectStore('blobs')};q.onsuccess=()=>r(q.result);q.onerror=()=>r(null)}catch{r(null)}});
 const idb=async(s,m,f)=>{const d=await DB;if(!d)return;return new Promise((r,j)=>{const t=d.transaction(s,m),q=f(t.objectStore(s));t.oncomplete=()=>r(q?.result);t.onerror=t.onabort=()=>j(t.error)})};
@@ -15,7 +16,7 @@ const store={docs:new Map,subs:new Set,up:false,mode:'device',dirty:new Set(mem.
   set(p,d){d=JSON.parse(JSON.stringify(d));delete d.id;const v={d,t:stamp()};Net.send({k:'doc',p,v});return store.write(p,v)},
   del(p){const v={x:1,d:{},t:stamp()};Net.send({k:'doc',p,v});return store.write(p,v)},
   merge(p,v,from){if(typeof p!=='string'||!/^[a-z]+\/[\w-]{1,80}$/.test(p)||!v||typeof v.t!=='number'||typeof v.d!=='object'||!v.d||v.t>Date.now()+864e5)return false;const o=store.docs.get(p);if(o&&(o.t>v.t||(o.t===v.t&&JSON.stringify(o)>=JSON.stringify(v))))return false;clk=Math.max(clk,v.t);store.write(p,{d:v.d,t:v.t,...(v.x?{x:1}:{})},from);return true}};
-if(tabs)tabs.onmessage=e=>{const o=store.docs.get(e.data.p);if(!o||o.t<e.data.v.t){store.docs.set(e.data.p,e.data.v);store.poke(col(e.data.p))}};
+if(tabs)tabs.onmessage=e=>{if(e.data.ask){if(Net.links.length&&(typeof R!=='undefined'&&R))tabs.postMessage({busy:1});return}if(e.data.busy)return tabHit?.();const o=store.docs.get(e.data.p);if(!o||o.t<e.data.v.t){store.docs.set(e.data.p,e.data.v);store.poke(col(e.data.p))}};
 
 // ---- pictures and recordings
 const Blobs={url:{},wait:{},
@@ -28,58 +29,94 @@ cap.downloads={save({filename,data}){const a=document.createElement('a');a.href=
 
 // ---- class key
 const b64=b=>btoa(Array.from(new Uint8Array(b),c=>String.fromCharCode(c)).join('')),unb=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)),te=new TextEncoder,td=new TextDecoder;
+const PS=uid(); // this visit to the page
 const DEV=mem.get('tok')||(mem.set('tok',uid()+uid()),mem.get('tok','dev'));
-const Net={key:null,room:'',st:'solo',links:[],seen:new Set,pc:null,dc:null,fc:null,tx:[],h:{},pres:{},peer:null,sig:[],remote:{},rstate:{},media:{},tries:0,at:0,
+const Net={key:null,room:'',st:'solo',links:[],seen:new Set,pc:null,dc:null,fc:null,tx:[],h:{},pres:{},peer:null,sig:[],remote:{},rstate:{},media:{},at:0,said:0,fails:0,next:0,there:null,twin:null,was:'',q:[],part:{},vroom:'',
   newKey(){const a='ABCDEFGHJKMNPQRSTUVWXYZ23456789',r=crypto.getRandomValues(new Uint8Array(24));return[...r].map((x,i)=>(i&&i%6===0?'-':'')+a[x%31]).join('')},
-  async derive(k){const n=k.toUpperCase().replace(/[^A-Z2-9]/g,''),m=await crypto.subtle.importKey('raw',te.encode(n),'HKDF',false,['deriveBits','deriveKey']),h=i=>({name:'HKDF',hash:'SHA-256',salt:te.encode('olivia-tutorials-v1'),info:te.encode(i)});Net.room='ot'+Array.from(new Uint8Array(await crypto.subtle.deriveBits(h('room'),m,128)),x=>x.toString(16).padStart(2,'0')).join('');Net.key=await crypto.subtle.deriveKey(h('data'),m,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])},
+  async derive(k){const n=k.toUpperCase().replace(/[^A-Z2-9]/g,''),m=await crypto.subtle.importKey('raw',te.encode(n),'HKDF',false,['deriveBits','deriveKey']),h=i=>({name:'HKDF',hash:'SHA-256',salt:te.encode('olivia-tutorials-v1'),info:te.encode(i)});Net.room='ot'+Array.from(new Uint8Array(await crypto.subtle.deriveBits(h('room'),m,128)),x=>x.toString(16).padStart(2,'0')).join('');Net.vroom='olivia-'+b64(await crypto.subtle.deriveBits(h('video'),m,120)).replace(/[^A-Za-z0-9]/g,'x');Net.relayIce=await openRelay().catch(()=>null);Net.key=await crypto.subtle.deriveKey(h('data'),m,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])},
   async seal(o){const iv=crypto.getRandomValues(new Uint8Array(12));return b64(iv)+'.'+b64(await crypto.subtle.encrypt({name:'AES-GCM',iv},Net.key,te.encode(JSON.stringify(o))))},
   async open(s){const[a,b]=String(s).split('.');return JSON.parse(td.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb(a)},Net.key,unb(b))))},
   async join(k){Net.leave();if(!k||!window.crypto?.subtle){Net.state('solo');return}await Net.derive(k);Net.dial();Cloud.start()},
-  leave(){clearInterval(Net.beat);for(const l of Net.links)l.close();Net.links=[];Net.free?.();Net.free=null;Net.taken=false;Net.drop();Net.key=null;Cloud.stop();Net.state('solo')},
+  leave(){Net.bye();Net.tk=null;clearInterval(Net.beat);for(const l of Net.links)l.close();Net.links=[];Net.free?.();Net.free=null;Net.taken=false;Net.there=Net.twin=null;Net.q=[];Net.fails=Net.next=0;Net.drop();Net.there=null;Net.key=null;Cloud.stop();Net.state('solo');Net.look()},
   state(s){if(Net.st===s)return;Net.st=s;Net.fire('state',s)},on(t,f){(Net.h[t]??=new Set).add(f);return()=>Net.h[t].delete(f)},fire(t,...a){for(const f of Net.h[t]||[])try{f(...a)}catch(e){console.error(e)}},
   // signalling: several public servers at once, so one being slow or down does not stop a class. All they carry is ciphertext.
   servers:()=>mem.get('sigs')||[['peer','wss://0.peerjs.com/peerjs'],['mqtt','wss://broker.emqx.io:8084/mqtt'],['mqtt','wss://broker.hivemq.com:8884/mqtt'],['mqtt','wss://test.mosquitto.org:8081/mqtt']],
   get up(){return Net.links.some(l=>l.ok)},
-  dial(){Net.state('waiting');const key=Net.key,name='olivia-'+Net.room+ROLE,go=()=>{if(Net.key!==key)return;Net.taken=false;Net.fire('state',Net.st);Net.links=Net.servers().map(([t,u])=>Net.link(t,u,key));clearInterval(Net.beat);Net.beat=setInterval(()=>{for(const l of Net.links)l.ping?.();if(Net.st==='waiting'&&Date.now()-Net.at>12000)Net.hi()},5000)};
-    if(!navigator.locks)return go();navigator.locks.request(name,{ifAvailable:true},l=>{if(l){go();return new Promise(r=>Net.free=r)}Net.taken=true;Net.fire('state',Net.st);navigator.locks.request(name,()=>{if(Net.key!==key||!name.endsWith(ROLE))return;go();return new Promise(r=>Net.free=r)}).catch(()=>{})}).catch(go)},
-  link(type,url,key){const L={ok:false,tries:0},mine=Net.room+(ROLE==='tutor'?'t':'s'),theirs=Net.room+(ROLE==='tutor'?'s':'t'),up=()=>{L.ok=true;L.tries=0;Net.fire('state',Net.st);if(Net.st!=='live')Net.hi()},heard=async e=>{let p;try{p=await Net.open(e)}catch{return}if(!p.m||Net.seen.has(p.m)||p.f===DEV||(p.to&&p.to!==DEV))return;Net.seen.add(p.m);if(Net.seen.size>500)Net.seen=new Set([...Net.seen].slice(-200));Net.sq=(Net.sq||Promise.resolve()).then(()=>Net.heard(p)).catch(x=>console.warn(x))};
+  // one tab per browser holds the class. A new tab takes over unless the old one is in the middle of a class.
+  dial(force){Net.state('waiting');const key=Net.key,name='olivia-'+Net.room,tk=Net.tk={},go=()=>{if(Net.tk!==tk)return;Net.taken=false;Net.fire('state',Net.st);Net.links=Net.servers().map(([t,u])=>Net.link(t,u,key));clearInterval(Net.beat);Net.beat=setInterval(()=>Net.tick(),5000);Net.seal({k:'bye',m:uid(),f:DEV,n:PS,r:ROLE}).then(e=>Net.byeE=e)};
+    if(!navigator.locks)return go();
+    const grab=o=>navigator.locks.request(name,o,l=>{if(!l){miss();return}if(Net.tk!==tk)return;go();return new Promise(r=>Net.free=r)}).catch(e=>{if(Net.tk!==tk)return;if(e?.name!=='AbortError')return Net.links.length||go();Net.lost();grab({})}),
+      miss=async()=>{const busy=await askTabs();if(Net.tk!==tk)return;if(!busy)return grab({steal:true});Net.taken=true;Net.fire('state',Net.st);Net.look();grab({})};
+    grab(force?{steal:true}:{ifAvailable:true})},
+  lost(){clearInterval(Net.beat);for(const l of Net.links)l.close();Net.links=[];Net.there=null;Net.drop();Net.there=null;Net.taken=true;Net.fire('state',Net.st);Net.look()},
+  tick(){const now=Date.now();for(const l of Net.links){l.ping?.();if(l.ok&&l.mq&&now-l.any>32000)l.again(true)}if(now-Net.said>(Net.st==='live'?20000:9000))Net.signal({k:'here'});if(Net.st!=='live'&&Net.here()&&now-(Net.dg||0)>60000){Net.dg=now;Net.sync()}Net.look()},
+  wake(long){if(!Net.key||Net.taken)return;for(const l of Net.links)l.again(long);Net.signal({k:'here'})},
+  bye(){if(!Net.byeE)return;for(const l of Net.links)if(l.ok)try{l.send(Net.byeE)}catch{}Net.byeE=null},
+  // who is here. Works through the servers alone, so it does not wait for the video link.
+  here(){if(Net.taken||!Net.key)return null;if(Net.st==='live')return{...Net.there,...Net.peer};const t=Net.there;return t&&Date.now()-t.at<32000?t:null},
+  look(){const h=Net.here(),k=h?(h.c||'on'):'',tw=Net.twin&&Date.now()-Net.twin.at<32000?1:0;if(!tw)Net.twin=null;Net.fire('peers');if(k+tw!==Net.was){const a=Net.was.slice(0,-1);Net.was=k+tw;Net.fire('who',h,a)}},
+  link(type,url,key){const L={ok:false,tries:0,mq:type==='mqtt',any:0,hrd:0},mine=Net.room+(ROLE==='tutor'?'t':'s'),theirs=Net.room+(ROLE==='tutor'?'s':'t'),up=()=>{L.ok=true;L.tries=0;L.any=Date.now();Net.fire('state',Net.st);Net.signal({k:'here'},[L])},heard=async e=>{let p;try{p=await Net.open(e)}catch{return}if(!p.m||p.f===DEV)return;if(p.r!==ROLE)L.hrd=Date.now();if(Net.seen.has(p.m)||(p.to&&p.to!==DEV))return;Net.seen.add(p.m);if(Net.seen.size>1500)Net.seen=new Set([...Net.seen].slice(-600));Net.sq=(Net.sq||Promise.resolve()).then(()=>Net.heard(p)).catch(x=>console.warn(x))};
     const open=()=>{if(L.off||Net.key!==key)return;let w,buf=new Uint8Array;try{w=type==='peer'?new WebSocket(`${url}?key=peerjs&id=${mine}&token=${DEV}&version=1.5.4`):new WebSocket(url,'mqtt')}catch{return}L.w=w;w.binaryType='arraybuffer';const late=setTimeout(()=>!L.ok&&w.close(),20000);
       if(type==='peer'){w.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}if(m.type==='OPEN')up();else if(m.payload?.e)heard(m.payload.e)};L.send=e=>w.send(JSON.stringify({type:'OFFER',dst:theirs,payload:{e}}));L.ping=()=>L.ok&&w.send('{"type":"HEARTBEAT"}')}
       else{const pk=(h,...x)=>{const n=x.reduce((a,y)=>a+y.length,0),o=[h];let l=n;do{let d=l%128;l=l>>7;o.push(l?d|128:d)}while(l);const r=new Uint8Array(o.length+n);r.set(o);let i=o.length;for(const y of x){r.set(y,i);i+=y.length}w.send(r)},st=t=>{const b=te.encode(t);return Uint8Array.of(b.length>>8,b.length&255,...b)},T='olivia/';
-        w.onopen=()=>pk(0x10,st('MQTT'),Uint8Array.of(4,2,0,60),st('ot'+uid()+uid().slice(-6)));L.send=e=>pk(0x30,st(T+theirs),te.encode(e));L.ping=()=>L.ok&&pk(0xC0);
-        w.onmessage=e=>{if(typeof e.data==='string')return;const d=new Uint8Array(e.data),j=new Uint8Array(buf.length+d.length);j.set(buf);j.set(d,buf.length);buf=j;for(;;){if(buf.length<2)return;let n=0,k=1,m=1,c;do{if(k>=buf.length)return;c=buf[k++];n+=(c&127)*m;m*=128}while(c&128&&k<5);if(n>3e5)return w.close();if(buf.length<k+n)return;const h=buf[0]>>4,b=buf.slice(k,k+n);buf=buf.slice(k+n);if(h===2){if(b[1])return w.close();pk(0x82,Uint8Array.of(0,1),st(T+mine),Uint8Array.of(0))}else if(h===9)up();else if(h===3){const t=b[0]<<8|b[1];heard(td.decode(b.slice(2+t)))}}}}
-      w.onclose=()=>{clearTimeout(late);const was=L.ok;L.ok=false;if(L.w!==w||L.off)return;if(was)Net.fire('state',Net.st);L.t=setTimeout(open,Math.min(60000,2000*2**L.tries++))};w.onerror=()=>{}};
+        w.onopen=()=>pk(0x10,st('MQTT'),Uint8Array.of(4,2,0,60),st('ot'+uid()+uid().slice(-6)));L.send=e=>pk(0x30,st(T+Net.room),te.encode(e));L.ping=()=>L.ok&&pk(0xC0);
+        w.onmessage=e=>{if(typeof e.data==='string')return;L.any=Date.now();const d=new Uint8Array(e.data),j=new Uint8Array(buf.length+d.length);j.set(buf);j.set(d,buf.length);buf=j;for(;;){if(buf.length<2)return;let n=0,k=1,m=1,c;do{if(k>=buf.length)return;c=buf[k++];n+=(c&127)*m;m*=128}while(c&128&&k<5);if(n>3e5)return w.close();if(buf.length<k+n)return;const h=buf[0]>>4,b=buf.slice(k,k+n);buf=buf.slice(k+n);if(h===2){if(b[1])return w.close();pk(0x82,Uint8Array.of(0,1),st(T+Net.room),Uint8Array.of(0))}else if(h===9){if(b[2]&128)return w.close();up()}else if(h===3){const t=b[0]<<8|b[1];heard(td.decode(b.slice(2+t)))}}}}
+      w.onclose=()=>{clearTimeout(late);const was=L.ok;L.ok=false;if(L.w!==w||L.off)return;if(was)Net.fire('state',Net.st);L.t=setTimeout(open,Math.min(20000,1500*2**L.tries++))};w.onerror=()=>{}};
+    L.again=long=>{if(L.off||(!long&&(L.ok||L.w?.readyState===0)))return;clearTimeout(L.t);L.tries=0;L.ok=false;const o=L.w;L.w=null;open();try{o?.close()}catch{}};
     L.close=()=>{L.off=true;L.ok=false;clearTimeout(L.t);try{L.w?.close()}catch{}};open();return L},
-  hi(to){if(ROLE==='student'&&!to&&Net.pc&&Net.pc.connectionState!=='connected'&&Date.now()-Net.at<8000)return;return Net.signal({k:'hi',...(to?{to}:{})})},
-  async signal(p){if(!Net.key)return;const e=await Net.seal({...p,m:uid(),f:DEV});for(const l of Net.links)if(l.ok)try{l.send(e)}catch{}},
-  async heard(p){if(p.k==='hi'){if(ROLE!=='tutor')return Net.st==='live'&&Net.with!==p.f?0:Net.hi(p.f);if(Net.pc&&Net.pc.connectionState!=='connected'&&Date.now()-Net.at<8000)return;Net.at=Date.now();return Net.call(p.f)}
-    if(p.k==='offer'&&ROLE==='student'){if(Net.st==='live'&&Net.with!==p.f&&Net.pc?.connectionState==='connected')return;Net.at=Date.now();Net.drop();Net.make(p.s);Net.with=p.f;await Net.pc.setRemoteDescription(p.d);Net.tx=Net.pc.getTransceivers();Net.tx.forEach(t=>t.direction='sendrecv');Net.push();await Net.pc.setLocalDescription();await Net.signal({k:'answer',s:p.s,d:Net.pc.localDescription});return Net.ice()}
+  // every message also says who is here and which class they are in
+  async signal(p,on){if(!Net.key)return;const key=Net.key,c=Net.pres.c||null,cl=ROLE==='tutor'&&c&&p.k==='here'?S.classes.find(x=>x.id===c):0;Net.said=Date.now();const e=await Net.seal({...p,r:ROLE,w:c,bk:Net.pres.bk?1:0,n:PS,...(cl?{cd:{id:cl.id,l:cl.l,title:cl.title,at:cl.at,mins:cl.mins}}:{}),m:uid()+uid().slice(-5),f:DEV});if(Net.key!==key)return;for(const l of on||Net.links)if(l.ok)try{l.send(e)}catch{}},
+  async heard(p){const now=Date.now();
+    if(p.r===ROLE){if(p.k==='bye'){if(Net.twin?.f===p.f)Net.twin=null}else Net.twin={f:p.f,at:now};return Net.look()}
+    if(p.k==='bye'){if(Net.there?.n===p.n||(Net.pc&&Net.withN===p.n)){if(Net.withN===p.n)Net.drop();Net.there=null;Net.next=0;Net.look()}return}
+    if(Net.st==='live'&&p.f!==Net.with&&Net.pc?.connectionState==='connected')return;
+    const fresh=!Net.here()||Net.there?.n!==p.n;Net.there={...(fresh?{}:Net.there),f:p.f,n:p.n,at:now,c:p.w||null,bk:p.bk};
+    if(p.cd?.id&&ROLE==='student'&&!store.docs.has('classes/'+p.cd.id))store.merge('classes/'+p.cd.id,{d:p.cd,t:1},'peer');
+    Net.look();if(fresh){Net.signal({k:'here'});clearTimeout(Net.sy);Net.sy=setTimeout(()=>Net.st!=='live'&&Net.here()&&Net.sync(),2500)}
+    if(p.k==='m'){for(const x of Array.isArray(p.a)?p.a:[])Net.recv(x);return}
+    if(p.k==='here'){if(ROLE!=='tutor')return;if(Net.withN===p.n){if(Net.st==='live'||(Net.pc&&now-Net.at<25000+Net.fails*8000)||now<Net.next)return}else if(Net.pc&&p.f!==Net.with&&now-Net.at<20000)return;return Net.call(p)}
+    if(p.k==='offer'&&ROLE==='student'){Net.at=now;Net.drop();Net.make(p.s);Net.with=p.f;Net.withN=p.n;await Net.pc.setRemoteDescription(p.d);Net.tx=Net.pc.getTransceivers();Net.tx.forEach(t=>t.direction='sendrecv');Net.push();await Net.pc.setLocalDescription();await Net.signal({k:'answer',s:p.s,d:Net.pc.localDescription});return Net.ice()}
     if(p.s!==Net.sid||!Net.pc)return;
     if(p.k==='answer'&&Net.pc.signalingState==='have-local-offer'){await Net.pc.setRemoteDescription(p.d);return Net.ice()}
     if(p.k==='ice'){Net.sig.push(p.c);if(Net.pc.remoteDescription)Net.ice()}},
   ice(){for(const c of Net.sig.splice(0))Net.pc.addIceCandidate(c).catch(()=>{})},
-  make(sid){const turn=S.settings.turn,ice=[{urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302','stun:stun.cloudflare.com:3478']}];if(turn?.url)ice.push({urls:turn.url,username:turn.user||'',credential:turn.pass||''});const pc=Net.pc=new RTCPeerConnection({iceServers:ice,bundlePolicy:'max-bundle'});Net.sid=sid;Net.sig=[];
+  make(sid){const turn=S.settings.turn,ice=[{urls:['stun:stun.l.google.com:19302','stun:stun.cloudflare.com:3478']}];if(turn?.url)ice.push({urls:turn.url,username:turn.user||'',credential:turn.pass||''});else if(Net.relayIce)ice.push(Net.relayIce);const pc=Net.pc=new RTCPeerConnection({iceServers:ice,iceTransportPolicy:mem.get('icep','all'),bundlePolicy:'max-bundle'});Net.sid=sid;Net.sig=[];
     pc.onicecandidate=e=>e.candidate&&Net.signal({k:'ice',s:sid,c:e.candidate});
     pc.ontrack=e=>{const i=pc.getTransceivers().indexOf(e.transceiver);Net.remote[['mic','cam','scr'][i]]=e.track;Net.fire('media')};
-    pc.onconnectionstatechange=()=>{if(Net.pc!==pc)return;const s=pc.connectionState;clearTimeout(Net.dt);if(s==='failed'||s==='disconnected')Net.dt=setTimeout(()=>{if(Net.pc===pc&&pc.connectionState!=='connected'){Net.drop();Net.hi()}},s==='failed'?300:5000)};
-    const dc=Net.dc=pc.createDataChannel('d',{negotiated:true,id:1}),fc=Net.fc=pc.createDataChannel('f',{negotiated:true,id:2});fc.binaryType='arraybuffer';const part={};
-    dc.onopen=()=>{Net.state('live');const m={};for(const[p,v]of store.docs)m[p]=v.t;Net.send({k:'dig',m});Net.send({k:'pres',p:Net.pres});Net.sendState();for(const id in Blobs.wait)Net.send({k:'want',id})};
+    pc.onconnectionstatechange=()=>{if(Net.pc!==pc)return;const s=pc.connectionState;clearTimeout(Net.dt);if(s==='failed'||s==='disconnected')Net.dt=setTimeout(()=>{if(Net.pc===pc&&pc.connectionState!=='connected'){Net.fails++;Net.next=Date.now()+Math.min(60000,4000*2**Net.fails);Net.drop();Net.signal({k:'here'})}},s==='failed'?300:6000)};
+    const dc=Net.dc=pc.createDataChannel('d',{negotiated:true,id:1}),fc=Net.fc=pc.createDataChannel('f',{negotiated:true,id:2});fc.binaryType='arraybuffer';
+    dc.onopen=()=>{Net.fails=0;Net.path='';Net.state('live');Net.look();Net.sync();Net.route()};
     dc.onclose=()=>Net.pc===pc&&Net.drop();
-    dc.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}if(m.n){const a=part[m.i]??=[];a[m.j]=m.s;if(a.filter(x=>x!=null).length<m.n)return;delete part[m.i];try{m=JSON.parse(a.join(''))}catch{return}}Net.got(m)};
+    dc.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}Net.recv(m)};
     let f=null;fc.onmessage=e=>{if(typeof e.data==='string'){const m=JSON.parse(e.data);if(m.id&&m.size<5e8)f={...m,a:[],n:0};return}if(!f)return;f.a.push(e.data);f.n+=e.data.byteLength;if(f.n>=f.size){Blobs.got(f.id,new Blob(f.a,{type:/^(image|video|audio|application\/pdf|text)/.test(f.type)?f.type:''}));f=null}else Net.fire('file',f.id,f.n/f.size)}},
-  async call(to){Net.drop();Net.make(uid());Net.with=to;const pc=Net.pc;Net.tx=[pc.addTransceiver('audio'),pc.addTransceiver('video'),pc.addTransceiver('video')];Net.push();await pc.setLocalDescription();return Net.signal({k:'offer',to,s:Net.sid,d:pc.localDescription})},
-  drop(){const pc=Net.pc;Net.pc=Net.dc=Net.fc=null;Net.tx=[];Net.remote={};Net.rstate={};if(pc){pc.onconnectionstatechange=null;pc.close()}Net.peer=null;Net.fire('peers');Net.fire('media');if(Net.key)Net.state('waiting')},
+  async call(p){const to=p.f;Net.at=Date.now();Net.drop();Net.make(uid());Net.with=to;Net.withN=p.n;const pc=Net.pc;Net.tx=[pc.addTransceiver('audio'),pc.addTransceiver('video'),pc.addTransceiver('video')];Net.push();await pc.setLocalDescription();return Net.signal({k:'offer',to,s:Net.sid,d:pc.localDescription})},
+  drop(){const pc=Net.pc;Net.pc=Net.dc=Net.fc=null;Net.tx=[];Net.remote={};Net.rstate={};if(Net.st==='live')Net.there={...Net.there,c:Net.peer?.c??Net.there?.c,at:Date.now()};if(pc){pc.onconnectionstatechange=null;pc.close()}Net.peer=null;Net.fire('peers');Net.fire('media');if(Net.key){Net.state('waiting');Net.look()}},
+  async route(){for(const w of[500,4000]){await new Promise(r=>setTimeout(r,w));if(!Net.pc)return;const s=await Net.pc.getStats().catch(()=>null);if(!s)return;for(const x of s.values())if(x.type==='candidate-pair'&&x.nominated&&x.state==='succeeded')Net.path=[s.get(x.localCandidateId),s.get(x.remoteCandidateId)].some(c=>c?.candidateType==='relay')?'relay':'direct'}Net.fire('state',Net.st)},
+  sync(){const m={};for(const[p,v]of store.docs)m[p]=v.t;Net.send({k:'dig',m});Net.send({k:'pres',p:Net.pres});Net.sendState();for(const id in Blobs.wait)Net.send({k:'want',id})},
   // messages
-  send(m){const d=Net.dc;if(d?.readyState!=='open')return false;const s=JSON.stringify(m);if(s.length<14000)d.send(s);else{const i=uid(),n=Math.ceil(s.length/14000);for(let j=0;j<n;j++)d.send(JSON.stringify({i,j,n,s:s.slice(j*14000,j*14000+14000)}))}return true},
+  // straight to the other device when the direct link is up, otherwise encrypted through the class servers in small batches
+  send(m){const d=Net.dc,s=JSON.stringify(m);if(d?.readyState==='open'){for(const x of Net.bits(s))d.send(x);return true}if(!Net.here()||s.length>(m.k==='blob'?6e5:2e5))return false;
+    const key=m.k==='doc'?m.p:['st','pres','dig'].includes(m.k)?m.k:'';if(key)Net.q=Net.q.filter(x=>x.key!==key);const b=Net.bits(s,9000);for(const x of b)Net.q.push({key,s:x,low:b.length>1||m.k==='doc'});Net.pump();return true},
+  bits(s,z=14000){if(s.length<z)return[s];const i=uid(),n=Math.ceil(s.length/z);return Array.from({length:n},(_,j)=>JSON.stringify({i,j,n,s:s.slice(j*z,j*z+z)}))},
+  pump(){if(Net.pt||!Net.q.length)return;Net.pt=setTimeout(async()=>{Net.pt=0;Net.pl=Date.now();if(Net.dc?.readyState==='open'){for(const x of Net.q.splice(0))Net.dc.send(x.s);return}if(!Net.here()){Net.q=[];return}
+      const a=[],now=Date.now();let n=0;Net.q.sort((x,y)=>(x.low?1:0)-(y.low?1:0));while(Net.q.length&&(!a.length||n+Net.q[0].s.length<10500)){const x=Net.q.shift();n+=x.s.length;a.push(JSON.parse(x.s))}
+      const on=Net.links.filter(l=>l.ok&&now-l.hrd<45000).sort((x,y)=>y.mq-x.mq).slice(0,2);await Net.signal({k:'m',a},on.length?on:null);Net.pump()},Math.max(30,250-(Date.now()-(Net.pl||0))))},
+  recv(m){if(!m||typeof m!=='object')return;if(m.n&&m.i!=null&&!m.k){if(m.n>200)return;const a=Net.part[m.i]??=[];a[m.j]=m.s;if(a.filter(x=>x!=null).length<m.n)return;delete Net.part[m.i];try{m=JSON.parse(a.join(''))}catch{return}}Net.got(m)},
   got(m){if(m.k==='doc')store.merge(m.p,m.v,'peer');else if(m.k==='dig'){let n=0;for(const[p,v]of store.docs)if(!(m.m?.[p]>=v.t)){setTimeout(()=>Net.send({k:'doc',p,v}),n++*3)}}
-    else if(m.k==='pres'){Net.peer=m.p;Net.fire('peers')}else if(m.k==='room')Net.fire('r:'+m.t,{data:m.d,sameTab:false});else if(m.k==='st'){Net.rstate=m;Net.fire('media')}else if(m.k==='want')Net.ship(String(m.id))},
-  async ship(id){Net.fq=(Net.fq||Promise.resolve()).then(async()=>{const b=await Blobs.get(id),f=Net.fc;if(!b||f?.readyState!=='open')return;f.send(JSON.stringify({id,type:b.type,size:b.size}));for(let i=0;i<b.size;i+=32768){while(f.bufferedAmount>1e6&&f.readyState==='open')await new Promise(r=>setTimeout(r,40));if(f.readyState!=='open')return;f.send(await b.slice(i,i+32768).arrayBuffer())}}).catch(()=>{})},
+    else if(m.k==='pres'){if(Net.st==='live')Net.peer=m.p;else if(Net.there)Object.assign(Net.there,m.p);Net.look()}else if(m.k==='blob'){if(/^\w{6,60}$/.test(m.id))Blobs.got(m.id,new Blob([unb(m.d)],{type:/^(image|video|audio|application\/pdf|text)/.test(m.type)?m.type:''}))}else if(m.k==='room')Net.fire('r:'+m.t,{data:m.d,sameTab:false});else if(m.k==='st'){Net.rstate=m;Net.fire('media')}else if(m.k==='want')Net.ship(String(m.id))},
+  async ship(id){Net.fq=(Net.fq||Promise.resolve()).then(async()=>{const b=await Blobs.get(id),f=Net.fc;if(!b)return;if(f?.readyState!=='open'){if(b.size<4e5)Net.send({k:'blob',id,type:b.type,d:b64(await b.arrayBuffer())});return}f.send(JSON.stringify({id,type:b.type,size:b.size}));for(let i=0;i<b.size;i+=32768){while(f.bufferedAmount>1e6&&f.readyState==='open')await new Promise(r=>setTimeout(r,40));if(f.readyState!=='open')return;f.send(await b.slice(i,i+32768).arrayBuffer())}}).catch(()=>{})},
   // camera, microphone, screen
   push(){['mic','cam','scr'].forEach((k,i)=>Net.tx[i]?.sender.replaceTrack(Net.media[k]||null).catch(()=>{}))},
   sendState(){Net.send({k:'st',mic:!!Net.media.mic?.enabled,cam:!!Net.media.cam,scr:!!Net.media.scr})},
   async turn(k,on){const M=Net.media;if(!on){M[k]?.stop();delete M[k]}else if(!M[k]){const s=k==='scr'?await navigator.mediaDevices.getDisplayMedia({video:{frameRate:12}}):await navigator.mediaDevices.getUserMedia(k==='mic'?{audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}}:{video:{width:640,height:480,frameRate:20,facingMode:'user'}});M[k]=s.getTracks()[0];if(k==='scr')M[k].contentHint='detail';M[k].onended=()=>Net.turn(k,false)}Net.push();Net.sendState();Net.fire('media')}};
-cap.room={on(t,f){return Net.on('r:'+t,f)},emit(t,d){Net.send({k:'room',t,d});Net.fire('r:'+t,{data:d,sameTab:true});return Promise.resolve()},presence(p){Object.assign(Net.pres,p);Net.send({k:'pres',p:Net.pres});return Promise.resolve()},onPeers(f){const g=()=>f({peers:Net.peer?[{presence:{r:other(),...Net.peer}}]:[]});g();return Net.on('peers',g)}};
+cap.room={on(t,f){return Net.on('r:'+t,f)},emit(t,d){Net.send({k:'room',t,d});Net.fire('r:'+t,{data:d,sameTab:true});return Promise.resolve()},presence(p){const c=Net.pres.c,b=Net.pres.bk;Object.assign(Net.pres,p);Net.send({k:'pres',p:Net.pres});if(c!==Net.pres.c||b!==Net.pres.bk)Net.signal({k:'here'});return Promise.resolve()},onPeers(f){const g=()=>{const p=Net.here();f({peers:p?[{presence:{...p,r:other()}}]:[]})};g();return Net.on('peers',g)}};
 const other=()=>ROLE==='tutor'?'student':'tutor';
+// Open Relay's public relay (its shared secret is published for this use). It carries the encrypted call when two networks refuse to connect directly.
+async function openRelay(){const u=String(Math.floor(Date.now()/1e3)+43200),k=await crypto.subtle.importKey('raw',te.encode('openrelayprojectsecret'),{name:'HMAC',hash:'SHA-1'},false,['sign']),h='staticauth.openrelay.metered.ca';return{urls:[`turn:${h}:80`,`turns:${h}:443?transport=tcp`],username:u,credential:b64(await crypto.subtle.sign('HMAC',k,te.encode(u)))}}
+let hidAt=0;document.addEventListener('visibilitychange',()=>{if(document.hidden)hidAt=Date.now();else Net.wake(Date.now()-hidAt>40000&&Net.st!=='live')});
+addEventListener('online',()=>Net.wake(true));addEventListener('pagehide',()=>Net.bye());addEventListener('pageshow',e=>{if(e.persisted&&Net.key)Net.join(mem.get('key'))});
+// other tabs of this browser: is one of them in the middle of a class?
+let tabHit=null;const askTabs=()=>new Promise(r=>{if(!tabs)return r(false);tabHit=()=>r(true);tabs.postMessage({ask:1});setTimeout(()=>r(false),800)});
 
 // ---- optional encrypted cloud copy (only when the site is hosted with /api/sync set up)
 const Cloud={on:null,since:0,

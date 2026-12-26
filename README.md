@@ -17,11 +17,13 @@ No build step and no framework. The `index.html` in this folder is the whole app
 
 ## Start a class
 
-1. Open the site, press **Link a class**, then **I am the tutor**.
-2. Send the invite link privately. The other device opens it once and stays linked.
-3. Set the timetable on **Today**, then open the class.
+1. Tutor: open the site, press **Link a class**, then **I am the tutor**. Send the link to the student.
+2. Student: open the link. It leads to the waiting room, and the tutor hears a chime.
+3. Both: turn on the microphone and camera. Tutor: choose the lesson and press **Start class**. Student: press **Join class**.
 
-Work is saved on each device and syncs directly between the two whenever both are online. To find each other, the devices send short messages through four free public servers (PeerJS, EMQX, HiveMQ and Mosquitto) at once, encrypted with the class key. Any one of them is enough. Keep the invite link private: anyone who has it can join.
+The same link works for every class. **New link** replaces it and switches the old one off.
+
+Work is saved on each device and syncs directly between the two whenever both are online. To find each other, the devices send short messages through four free public servers (PeerJS, EMQX, HiveMQ and Mosquitto) at once, encrypted with the class key. Any one of them is enough. Presence, chat, the board, notes and pictures also travel that way, encrypted, until the direct link is up. Keep the invite link private: anyone who has it can join.
 
 ## The AI (Nova)
 
@@ -46,7 +48,7 @@ Connect an Upstash Redis store to the Vercel project. It adds `KV_REST_API_URL` 
 
 ## Good to know
 
-- Some mobile networks block direct calls. Add a TURN relay under Class link, or put a Google Meet link in the timetable as backup.
+- Some mobile networks block direct calls. The site then tries Open Relay's public TURN server, or your own under Class link. **Backup video** in the classroom opens a MiroTalk room inside the page, which uses MiroTalk's servers.
 - Captions and recording work best in Chrome or Edge on a computer.
 - AI answers can be wrong. The lesson notes, the step-by-step solvers and the calculated questions do not use a language model.
 

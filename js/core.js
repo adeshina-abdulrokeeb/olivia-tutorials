@@ -54,6 +54,7 @@ addEventListener('pointermove',e=>{if(e.pointerType!=='mouse')return;const c=e.t
 function dialog(html){const d=$('#dlg');d.innerHTML=val(html);math(d);if(!d.open)d.showModal()}
 ACT.close=()=>$('#dlg').close();$('#dlg').addEventListener('close',()=>dirty&&refresh());
 const closeBtn=raw('<button type="button" class="btn q" data-act="close">Cancel</button>');
+document.addEventListener('pointerdown',()=>{for(const v of $$('#room video'))if(v.paused&&v.srcObject)v.play().catch(()=>{})});
 function sure(text,label,fn){dialog(H`<div><h2>${text}</h2><div class="row"><button class="btn bad" data-act="yes">${label}</button>${closeBtn}</div></div>`);ACT.yes=()=>{$('#dlg').close();fn()}}
 const saveFile=(name,data)=>cap.downloads.save({filename:name,data});
 const lessonOptions=(sel,all)=>H`${all?raw(`<option value="">${all}</option>`):''}${Object.keys(COURSE).map(c=>H`<optgroup label="${COURSE[c].code}">${S.lessons.filter(l=>l.c===c).map(l=>H`<option value="${l.id}" ${raw(l.id===sel?'selected':'')}>${l.n}. ${l.title}</option>`)}</optgroup>`)}`;
