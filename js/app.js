@@ -4,22 +4,24 @@ const Class={
   joinLink(s){const[k,q]=s.split('&'),key=decodeURIComponent(k).toUpperCase(),role=q==='as=tutor'?'tutor':'student',cur=mem.get('key');history.replaceState(null,'','#classroom');
     if(!/^[A-Z2-9-]{20,40}$/.test(key)){route();return toast('That invite link is not complete. Ask for it again.')}
     if(role==='student'&&((cur===key&&ROLE==='tutor')||(ROLE==='tutor'||!cur)&&mem.get('made',[]).includes(key))){if(!cur)Class.set(key,'tutor');else route();const old=cur&&cur!==key;return setTimeout(()=>dialog(H`<div><h2>${old?'This is an old link of yours':'This is your own class link'}</h2><p>${old?'You made a newer one, so this one no longer works. Send Olivia the new link.':'You are the tutor on this device, so nothing changed. Send this link to Olivia and start the class from here.'}</p><p class="small mute">To try both sides by yourself, open the link on another phone or in an incognito window.</p><div class="row"><button class="btn aur" data-act="copyinv">Copy the ${old?'new ':''}link</button><button class="btn q" data-act="close">Close</button></div></div>`),350)}
-    const go=()=>{Class.set(key,role);toast(role==='student'?'You are in. Your tutor can see you now.':'This device is now a tutor device.')};
+    const go=()=>{Net.force=Date.now();Net.n=uid();Class.set(key,role);toast(role==='student'?'You have joined the class link.':'This device is now a tutor device.')};
     if(cur&&cur!==key&&ROLE==='tutor'){route();setTimeout(()=>sure('This device is the tutor of another class. Join this one instead?','Join it',go),350)}else go()},
   own(key){mem.set('made',[...new Set([...mem.get('made',[]),key])].slice(-30))},
-  set(key,role){mem.set('key',key);ROLE=role;mem.set('role',role);if(role==='tutor')Class.own(key);if(role==='student')Class.adopt();Net.join(key);route()},
+  bare(){if(location.hash.includes('~'))history.replaceState(null,'',location.hash.split('~')[0])},
+  set(key,role){Class.bare();mem.set('key',key);ROLE=role;mem.set('role',role);if(role==='tutor')Class.own(key);if(role==='student')Class.adopt();Net.join(key);route()},
   adopt(){for(const[p,v]of store.docs)if(p.startsWith('attempts/')&&!v.x&&v.d.role!=='student')store.set(p,{...v.d,role:'student'})}};
 const inClass=h=>h&&h.c&&h.c!=='lobby'?h.c:'',clash=()=>Net.twin&&!Net.here();
-const STATE=()=>{const n=NAME[other()],h=Net.here();if(Net.st==='solo')return'Not linked';if(Net.taken)return'This class is open in another tab';if(h)return n+(inClass(h)?' is in class':h.c==='lobby'?' is in the waiting room':' is online')+(Net.st==='live'?'':', video link connecting');if(clash())return'Another device is also joined as '+(ROLE==='tutor'?'the tutor':'Olivia');return Net.up?`You are online. ${n} has not opened the class yet`:'Connecting…'};
+const STATE=()=>{const n=NAME[other()],h=Net.here();if(Net.st==='solo')return'Not linked';if(Net.moved)return'Olivia is using another device now';if(Net.taken)return'This class is open in another tab';if(h)return n+(inClass(h)?' is in class':h.c==='lobby'?' is in the waiting room':' is online')+(Net.st==='live'?'':', video link connecting');if(clash())return'Another device is also joined as '+(ROLE==='tutor'?'the tutor':'Olivia');return Net.up?`You are online. ${n} has not opened the class yet`:'Connecting…'};
 function pill(){const e=$('#link');if(!e)return;const h=Net.here(),n=NAME[other()];e.classList.toggle('on',!!h);e.lastElementChild.textContent=Net.st==='solo'?'Link a class':h?n+(inClass(h)?' in class':' online'):n+' not here';for(const x of $$('.lst'))x.textContent=STATE()+'.';banner();checks()}
 // one line under the header that says what to do next
 function banner(){const e=$('#call');if(!e)return;const h=Net.here(),room=view.startsWith('classroom-'),c=inClass(h),k=S.classes.find(x=>x.id===c);let o='';
-  if(Net.taken)o=H`<span>This class is open in another tab of this browser.</span><button class="btn s" data-act="takeover">Use it here</button>`;
+  if(Net.moved)o=H`<span>Olivia is using another device now.</span><button class="btn s" data-act="takeover">Use this device</button>`;
+  else if(Net.taken)o=H`<span>This class is open in another tab of this browser.</span><button class="btn s" data-act="takeover">Use it here</button>`;
   else if(clash())o=ROLE==='student'?H`<span>Two devices are joined as Olivia, so nobody is the tutor.</span><button class="btn s" data-act="swaprole">I am the tutor</button>`:H`<span>Another device is also set as the tutor.</span><button class="btn s" data-act="swaprole">I am Olivia</button>`;
   else if(c&&view!=='classroom'&&(!room||R&&c!==R.id))o=H`<i></i><span>${ROLE==='student'?'Your tutor is in class now':'Olivia is in the classroom'}${k?': '+k.title:''}</span><a class="btn aur s" href="#classroom-${c}">Join class</a>`;
   else if(h?.c==='lobby'&&ROLE==='tutor'&&view!=='classroom'&&!room)o=H`<i></i><span>Olivia is in the waiting room.</span><a class="btn aur s" href="#classroom">Start class</a>`;
   const t=val(o);if(e.dataset.t!==t){e.dataset.t=t;e.innerHTML=t;e.hidden=!t}}
-ACT.takeover=()=>Net.dial(true);
+ACT.takeover=()=>{if(Net.moved){Net.moved=false;Net.n=uid();Net.force=Date.now()}Net.dial(true)};
 function chime(up){try{const a=chime.a??=new (window.AudioContext||window.webkitAudioContext);a.resume();for(const[i,q]of(up?[660,880]:[660,440]).entries()){const o=a.createOscillator(),g=a.createGain(),t=a.currentTime+i*.16;o.frequency.value=q;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.12,t+.02);g.gain.exponentialRampToValueAtTime(.001,t+.4);o.connect(g).connect(a.destination);o.start(t);o.stop(t+.42)}}catch{}}
 window.toastNow=t=>toast(t);
 function arrived(h,was){pill();const n=NAME[other()],toast=t=>view!=='classroom'&&window.toastNow(t),was2=was&&was!=='on'&&was!=='lobby';if(h&&inClass(h)&&!was2){toast(ROLE==='student'?'Your tutor is in class':'Olivia joined the class');chime(1)}else if(h&&!was){toast(n+' is online');chime(1)}else if(!h&&was)toast(n+' left');if(view==='classroom')lobby();if(R)videos()}
@@ -38,8 +40,8 @@ ACT.link=()=>{const k=mem.get('key');dialog(k?H`<div><h2>Class link</h2><p class
 ACT.goroom=()=>{$('#dlg').close();if(!view.startsWith('classroom'))location.hash='#classroom'};
 ACT.mktutor=()=>{Class.set(Net.newKey(),'tutor');ACT.link()};ACT.havelink=()=>{$('#jf').hidden=false;$('#jk').focus()};SUBMIT.join=(f,d)=>{const m=/join=([^\s]+)/.exec(d.get('k'))||[0,d.get('k').trim()];$('#dlg').close();Class.joinLink(m[1])};
 const copy=async t=>{try{await navigator.clipboard.writeText(t);toast('Link copied')}catch{$('#inv')?.select();toast('Press Ctrl+C to copy the link')}};ACT.copyinv=()=>copy(Class.invite());ACT.copytut=()=>copy(Class.invite(1));
-ACT.swaprole=()=>{const r=other();ROLE=r;mem.set('role',r);if(r==='tutor')Class.own(mem.get('key'));Net.join(mem.get('key'));$('#dlg').close();route()};
-ACT.unlink=()=>sure('Unlink this device? Its saved notes stay here, but it stops syncing.','Unlink',()=>{Net.leave();mem.del('key');ROLE='student';mem.set('role','student');route()});
+ACT.swaprole=()=>{const r=other();ROLE=r;mem.set('role',r);if(r==='tutor')Class.own(mem.get('key'));Class.bare();Net.join(mem.get('key'));$('#dlg').close();route()};
+ACT.unlink=()=>sure('Unlink this device? Its saved notes stay here, but it stops syncing.','Unlink',()=>{Class.bare();Net.leave();mem.del('key');ROLE='student';mem.set('role','student');route()});
 SUBMIT.turn=(f,d)=>{store.set('settings/main',{...S.settings,turn:d.get('url').trim()?{url:d.get('url').trim(),user:d.get('user').trim(),pass:d.get('pass').trim()}:null});toast('Saved. It is used from the next connection.')};
 // loading a backup only adds or updates: anything newer on this device is kept
 ACT.restore=async i=>{const f=i.files[0];i.value='';if(!f)return;try{const a=JSON.parse(await f.text());if(!Array.isArray(a))throw 0;let n=0;for(const x of a)if(Array.isArray(x)&&!String(x[0]).startsWith('secrets/')&&store.merge(x[0],x[1],'file')){n++;Net.send({k:'doc',p:x[0],v:store.docs.get(x[0])})}$('#dlg').close();toast(n?`Backup loaded: ${n} saved item${n>1?'s':''} restored`:'Everything in that backup is already here')}catch{toast('That is not an Olivia Tutorials backup file')}};
