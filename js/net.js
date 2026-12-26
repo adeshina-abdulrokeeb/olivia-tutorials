@@ -5,9 +5,9 @@
 const cap={};let ROLE=mem.get('role','student');const OWNER=false;
 const DB=new Promise(r=>{try{const q=indexedDB.open('olivia',1);q.onupgradeneeded=()=>{q.result.createObjectStore('docs');q.result.createObjectStore('blobs')};q.onsuccess=()=>r(q.result);q.onerror=()=>r(null)}catch{r(null)}});
 const idb=async(s,m,f)=>{const d=await DB;if(!d)return;return new Promise((r,j)=>{const t=d.transaction(s,m),q=f(t.objectStore(s));t.oncomplete=()=>r(q?.result);t.onerror=t.onabort=()=>j(t.error)})};
-const col=p=>p.slice(0,p.lastIndexOf('/'));let clk=0;const stamp=()=>clk=Math.max(Date.now(),clk+1);
+const col=p=>p.slice(0,p.lastIndexOf('/')),lasting=p=>/^(settings|secrets)\//.test(p);let clk=mem.get('fresh',0);const stamp=()=>clk=Math.max(Date.now(),clk+1);
 const tabs='BroadcastChannel'in window?new BroadcastChannel('olivia'):null;
-const store={docs:new Map,subs:new Set,up:false,mode:'device',dirty:new Set(mem.get('dirty',[])),
+const store={fresh:mem.get('fresh',0),docs:new Map,subs:new Set,up:false,mode:'device',dirty:new Set(mem.get('dirty',[])),
   async load(){const d=await DB;if(d)await new Promise(r=>{const c=d.transaction('docs').objectStore('docs').openCursor();c.onsuccess=()=>{const k=c.result;if(!k)return r();store.docs.set(k.key,k.value);clk=Math.max(clk,Math.min(k.value.t,Date.now()+6e4));k.continue()};c.onerror=()=>r()});store.up=true;for(const s of store.subs)store.run(s)},
   poke(c){for(const s of store.subs)if(s.c===c&&!s.q){s.q=1;queueMicrotask(()=>{s.q=0;store.subs.has(s)&&store.run(s)})}},
   run(s){const o=[];for(const[p,v]of store.docs)if(!v.x&&col(p)===s.c&&(!s.f||v.d[s.f]===s.v))o.push({...v.d,id:p.slice(p.lastIndexOf('/')+1)});s.cb(o,{fromCache:!store.up})},
@@ -15,8 +15,15 @@ const store={docs:new Map,subs:new Set,up:false,mode:'device',dirty:new Set(mem.
   write(p,v,from){store.docs.set(p,v);store.poke(col(p));if(from!=='tab')tabs?.postMessage({p,v});if(from!=='cloud'){store.dirty.add(p);clearTimeout(store.mt);store.mt=setTimeout(()=>mem.set('dirty',[...store.dirty]),500);Cloud.soon()}return idb('docs','readwrite',s=>s.put(v,p)).catch(e=>{toast('This device is out of storage. Delete old recordings, then try again.');throw e})},
   set(p,d){d=JSON.parse(JSON.stringify(d));delete d.id;const v={d,t:stamp()};Net.send({k:'doc',p,v});return store.write(p,v)},
   del(p){const v={x:1,d:{},t:stamp()};Net.send({k:'doc',p,v});return store.write(p,v)},
-  merge(p,v,from){if(typeof p!=='string'||!/^[a-z]+\/[\w-]{1,80}$/.test(p)||!v||typeof v.t!=='number'||typeof v.d!=='object'||!v.d||v.t>Date.now()+864e5)return false;const o=store.docs.get(p);if(o&&(o.t>v.t||(o.t===v.t&&JSON.stringify(o)>=JSON.stringify(v))))return false;clk=Math.max(clk,v.t);store.write(p,{d:v.d,t:v.t,...(v.x?{x:1}:{})},from);return true}};
-if(tabs)tabs.onmessage=e=>{if(e.data.ask){if(Net.links.length&&(typeof R!=='undefined'&&R))tabs.postMessage({busy:1});return}if(e.data.busy)return tabHit?.();const o=store.docs.get(e.data.p);if(!o||o.t<e.data.v.t){store.docs.set(e.data.p,e.data.v);store.poke(col(e.data.p))}};
+  merge(p,v,from){if(typeof p!=='string'||!/^[a-z]+\/[\w-]{1,80}$/.test(p)||!v||typeof v.t!=='number'||typeof v.d!=='object'||!v.d||v.t>Date.now()+864e5)return false;const o=store.docs.get(p);
+    if(p==='settings/fresh'){if(from==='file'||!(+v.d.at>store.fresh))return false}else if(!lasting(p)&&v.t<=store.fresh){if(from!=='file'||(o&&o.t>store.fresh))return false;v={...v,t:stamp()}} // records from before "Start fresh" stay out, unless a backup file is loaded on purpose
+    if(o&&(o.t>v.t||(o.t===v.t&&JSON.stringify(o)>=JSON.stringify(v))))return false;clk=Math.max(clk,v.t);store.write(p,{d:v.d,t:v.t,...(v.x?{x:1}:{})},from);if(p==='settings/fresh')store.wipe(+v.d.at,6e4);return true},
+  // "Start fresh": drop every record up to that moment. The class link, settings and AI key stay. The other device does the same when it hears of it.
+  async wipe(at,wait=0,keep=[]){if(typeof R!=='undefined'&&R){location.hash='#classroom';await new Promise(r=>setTimeout(r,900))}store.fresh=Math.max(at,store.fresh);clk=Math.max(clk,at);mem.set('fresh',store.fresh);mem.del('quiz');mem.del('last');const old=[...store.docs].filter(([p,v])=>!lasting(p)&&v.t<=at).map(([p])=>p);for(const p of old){store.docs.delete(p);store.dirty.delete(p)}mem.set('dirty',[...store.dirty]);tabs?.postMessage({wiped:at});
+    if(old.length)await idb('docs','readwrite',s=>{for(const p of old)s.delete(p)});for(const[p,d]of keep)await store.set(p,d);for(const s of store.subs)store.run(s);mem.set('sweep',1);await new Promise(r=>setTimeout(r,wait));await store.sweep()},
+  // delete pictures and recordings that no record mentions any more
+  async sweep(){const all=JSON.stringify([...store.docs.values()].filter(v=>!v.x)),ids=await idb('blobs','readonly',s=>s.getAllKeys())||[];for(const id of ids)if(!all.includes(id)){await Blobs.del(id);if(Blobs.url[id]){URL.revokeObjectURL(Blobs.url[id]);delete Blobs.url[id]}}mem.del('sweep')}};
+if(tabs)tabs.onmessage=e=>{if(e.data.ask){if(Net.links.length&&(typeof R!=='undefined'&&R))tabs.postMessage({busy:1});return}if(e.data.busy)return tabHit?.();if(e.data.wiped){store.fresh=Math.max(store.fresh,e.data.wiped);for(const[p,v]of store.docs)if(!lasting(p)&&v.t<=store.fresh)store.docs.delete(p);for(const s of store.subs)store.run(s);return}const o=store.docs.get(e.data.p);if(!o||o.t<e.data.v.t){store.docs.set(e.data.p,e.data.v);store.poke(col(e.data.p))}};
 
 // ---- pictures and recordings
 const Blobs={url:{},wait:{},
@@ -55,7 +62,9 @@ const Net={key:null,room:'',st:'solo',links:[],seen:new Set,pc:null,dc:null,fc:n
   // who is here. Works through the servers alone, so it does not wait for the video link.
   here(){if(Net.taken||!Net.key)return null;if(Net.st==='live')return{...Net.there,...Net.peer};const t=Net.there;return t&&Date.now()-t.at<32000?t:null},
   look(){const h=Net.here(),k=h?(h.c||'on'):'',tw=Net.twin&&Date.now()-Net.twin.at<32000?1:0;if(!tw)Net.twin=null;Net.fire('peers');if(k+tw!==Net.was){const a=Net.was.slice(0,-1);Net.was=k+tw;Net.fire('who',h,a)}},
-  link(type,url,key){const L={ok:false,tries:0,mq:type==='mqtt',any:0,hrd:0},mine=Net.room+(ROLE==='tutor'?'t':'s'),theirs=Net.room+(ROLE==='tutor'?'s':'t'),up=()=>{L.ok=true;L.any=L.since=Date.now();Net.fire('state',Net.st);Net.signal({k:'here'},[L])},heard=async e=>{let p;try{p=await Net.open(e)}catch{return}if(!p.m||p.f===DEV)return;if(p.r!==ROLE)L.hrd=Date.now();if(Net.seen.has(p.m)||(p.to&&p.to!==DEV))return;Net.seen.add(p.m);if(Net.seen.size>1500)Net.seen=new Set([...Net.seen].slice(-600));Net.sq=(Net.sq||Promise.resolve()).then(()=>Promise.race([Net.heard(p),new Promise(r=>setTimeout(r,8000))])).catch(x=>console.warn(x))};
+  link(type,url,key){const L={ok:false,tries:0,mq:type==='mqtt',any:0,hrd:0},mine=Net.room+(ROLE==='tutor'?'t':'s'),theirs=Net.room+(ROLE==='tutor'?'s':'t'),up=()=>{L.ok=true;L.any=L.since=Date.now();Net.fire('state',Net.st);Net.signal({k:'here'},[L])},heard=async e=>{let p;try{p=await Net.open(e)}catch{return}if(!p.m||p.f===DEV)return;if(p.r!==ROLE)L.hrd=Date.now();if(Net.seen.has(p.m)||(p.to&&p.to!==DEV))return;Net.seen.add(p.m);if(Net.seen.size>1500)Net.seen=new Set([...Net.seen].slice(-600));const h=Net.there; // who-is-here never waits behind a slow video handshake, and a late message never undoes a newer one
+      if(h&&p.r!==ROLE&&p.k!=='bye'&&h.n===p.n){h.at=Date.now();if(p.sn>(h.sn||0)){h.sn=p.sn;if(h.c!==(p.w||null)||h.bk!==p.bk){h.c=p.w||null;h.bk=p.bk;Net.look()}}}
+      Net.sq=(Net.sq||Promise.resolve()).then(()=>Promise.race([Net.heard(p),new Promise(r=>setTimeout(r,8000))])).catch(x=>console.warn(x))};
     const open=()=>{if(L.off||Net.key!==key)return;let w,buf=new Uint8Array;try{w=type==='peer'?new WebSocket(`${url}?key=peerjs&id=${mine}&token=${DEV}&version=1.5.4`):new WebSocket(url,'mqtt')}catch{return}L.w=w;w.binaryType='arraybuffer';const late=setTimeout(()=>!L.ok&&w.close(),20000);
       if(type==='peer'){w.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}if(m.type==='OPEN')up();else if(m.payload?.e)heard(m.payload.e)};L.send=e=>w.send(JSON.stringify({type:'OFFER',dst:theirs,payload:{e}}));L.ping=()=>L.ok&&w.send('{"type":"HEARTBEAT"}')}
       else{const pk=(h,...x)=>{const n=x.reduce((a,y)=>a+y.length,0),o=[h];let l=n;do{let d=l%128;l=l>>7;o.push(l?d|128:d)}while(l);const r=new Uint8Array(o.length+n);r.set(o);let i=o.length;for(const y of x){r.set(y,i);i+=y.length}w.send(r)},st=t=>{const b=te.encode(t);return Uint8Array.of(b.length>>8,b.length&255,...b)},T='olivia/';
@@ -65,12 +74,12 @@ const Net={key:null,room:'',st:'solo',links:[],seen:new Set,pc:null,dc:null,fc:n
     L.again=long=>{if(L.off||(!long&&(L.ok||L.w?.readyState===0)))return;clearTimeout(L.t);L.tries=0;L.ok=false;const o=L.w;L.w=null;open();try{o?.close()}catch{}};
     L.close=()=>{L.off=true;L.ok=false;clearTimeout(L.t);try{L.w?.close()}catch{}};open();return L},
   // every message also says who is here and which class they are in
-  async signal(p,on){if(!Net.key)return;const key=Net.key,c=Net.pres.c||null,cl=ROLE==='tutor'&&c&&p.k==='here'?S.classes.find(x=>x.id===c):0;if(!on)Net.said=Date.now();const e=await Net.seal({...p,r:ROLE,w:c,bk:Net.pres.bk?1:0,n:PS,...(cl?{cd:{id:cl.id,l:cl.l,title:cl.title,at:cl.at,mins:cl.mins}}:{}),m:uid()+uid().slice(-5),f:DEV});if(Net.key!==key)return;for(const l of on||Net.links)if(l.ok)try{l.send(e)}catch{}},
+  async signal(p,on){if(!Net.key)return;const key=Net.key,c=Net.pres.c||null,cl=ROLE==='tutor'&&c&&p.k==='here'?S.classes.find(x=>x.id===c):0;if(!on)Net.said=Date.now();const e=await Net.seal({...p,r:ROLE,w:c,bk:Net.pres.bk?1:0,n:PS,...(cl?{cd:{id:cl.id,l:cl.l,title:cl.title,at:cl.at,mins:cl.mins}}:{}),sn:Net.sn=(Net.sn||0)+1,m:uid()+uid().slice(-5),f:DEV});if(Net.key!==key)return;for(const l of on||Net.links)if(l.ok)try{l.send(e)}catch{}},
   async heard(p){const now=Date.now();
     if(p.r===ROLE){if(p.k==='bye'){if(Net.twin?.f===p.f)Net.twin=null}else Net.twin={f:p.f,at:now};return Net.look()}
     if(p.k==='bye'){if(Net.there?.n===p.n||(Net.pc&&Net.withN===p.n)){if(Net.withN===p.n)Net.drop();Net.there=null;Net.next=0;Net.look()}return}
     if(Net.st==='live'&&p.f!==Net.with&&Net.pc?.connectionState==='connected')return;
-    const fresh=!Net.here()||Net.there?.n!==p.n;Net.there={...(fresh?{}:Net.there),f:p.f,n:p.n,at:now,c:p.w||null,bk:p.bk};
+    const fresh=!Net.here()||Net.there?.n!==p.n;const late=!fresh&&p.sn<Net.there.sn;Net.there={...(fresh?{}:Net.there),f:p.f,n:p.n,at:now,...(late?{}:{c:p.w||null,bk:p.bk,sn:p.sn||0})};
     if(p.cd?.id&&ROLE==='student'&&!store.docs.has('classes/'+p.cd.id))store.merge('classes/'+p.cd.id,{d:p.cd,t:1},'peer');
     Net.look();if(fresh){Net.signal({k:'here'});clearTimeout(Net.sy);Net.sy=setTimeout(()=>Net.st!=='live'&&Net.here()&&Net.sync(),2500)}
     if(p.k==='m'){for(const x of Array.isArray(p.a)?p.a:[])Net.recv(x);return}

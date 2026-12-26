@@ -39,7 +39,7 @@ If a network blocks the video, chat and the board carry on, and **Backup video**
 It's plain HTML, CSS and JavaScript, with Three.js for the 3D. I kept it free of frameworks and build steps so it can live on GitHub Pages at no cost.
 
 - **Classes** connect the two devices directly over WebRTC. They find each other through four free public servers (PeerJS, EMQX, HiveMQ and Mosquitto), and any one is enough. Those messages are encrypted with a key that only exists in the class link. If a direct connection fails, it tries Open Relay's public TURN server. Backup video runs on MiroTalk.
-- **Saved work** stays in the browser and syncs when both people are online. There's no database, so save a backup file now and then (class button at the top right, **More options**).
+- **Saved work** stays in the browser and syncs when both people are online. There's no database, so save a backup file now and then (class button at the top right, **More options**). **Start fresh**, in the same place, clears the history on both devices and keeps the class link and settings.
 - **Progress** uses Bayesian knowledge tracing to estimate what you know and predict an exam score.
 - **Nova** has two halves. The solvers, graphs and quizzes run on your device and work offline. Anything else goes to an AI model.
 
