@@ -1,5 +1,5 @@
 // Nova: the study assistant. Chooses a model, streams replies, and falls back when one is busy.
-import { PROVIDERS, stream, err } from './llm.mjs?v=5';
+import { PROVIDERS, stream, err } from './llm.mjs?v=6';
 const server = fetch('api/ai').then(r => r.ok && /json/.test(r.headers.get('content-type') || '') ? r.json() : {}).then(j => j.ready ? j : null).catch(() => null);
 const mine = () => mem.get('ai'), shared = () => store.docs.get('secrets/ai')?.d;
 const b64s = async f => { const b = await shrink(f, 1400), u = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return { type: 'image/jpeg', data: btoa(s) }; };
@@ -42,8 +42,8 @@ const AI = window.AI = {
       let sys = o.sys || '', use = msgs.slice(-6), size = () => sys.length + use.reduce((a, m) => a + m.content.length + 40, 0); while (size() > 15000 && use.length > 1) use = use.slice(1); if (size() > 15000) sys = sys.slice(0, Math.max(1500, 15000 - use[0].content.length)); if (size() > 15000) use = [{ ...use[0], content: use[0].content.slice(0, 15000 - sys.length) }];
       const job = (AI.q || Promise.resolve()).catch(() => { }).then(async () => { await AI.slot('openat', o.onWait); o.onWait?.(0); mem.set('openat', Date.now() + 60e3); try { return await stream('open', '', s.m, sys, use, { onText }); } catch (e) { if (e.code === 'offline') mem.set('openat', 0); if (e.code === 'limit') mem.set('openat', Date.now() + Math.min(3600, e.wait || 60) * 1e3); throw e; } finally { const w = mem.get('openat', 0) - Date.now(); if (w > 0 && w <= 60e3) mem.set('openat', Date.now() + 46e3); } }); AI.q = job; return job;
     }
-    const list = [s.m, ...(s.alt || [])].filter(Boolean); let last;
-    for (const m of [...new Set(list)].slice(0, 3)) try { return await stream(s.p, s.k, m, o.sys, msgs, { json: o.json, onText }); } catch (e) { last = e; if (!['busy', 'model', 'limit'].includes(e.code)) throw e; }
+    const lite = (s.models || s.alt || []).find(x => /flash-lite$/.test(x)), list = [s.m, lite, ...(s.alt || [])].filter(Boolean); let last;
+    for (const m of [...new Set(list)].slice(0, 3)) try { return await stream(s.p, s.k, m, o.sys, msgs, { json: o.json, careful: o.careful, first: pics || o.careful ? 60000 : 20000, onText }); } catch (e) { last = e; if (!['busy', 'model', 'limit'].includes(e.code)) throw e; }
     throw last;
   },
   async ask(sys, text, o = {}) { return AI.run([{ role: 'user', content: text, images: o.images }], { ...o, sys }); },

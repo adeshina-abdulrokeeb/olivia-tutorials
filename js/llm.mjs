@@ -2,11 +2,14 @@
 const J = { 'content-type': 'application/json' };
 const ver = id => (id.match(/\d+(?:\.\d+)?/) || [0])[0] * 1;
 const newest = l => l.sort((a, b) => ver(b) - ver(a) || a.length - b.length);
+// Gemini plans silently before it writes. Low effort starts answering much sooner; careful jobs keep the model's own default.
+const plain = new Set();
+const think = (m, o) => o.careful || plain.has(m) ? {} : ver(m) >= 3 ? { thinkingConfig: { thinkingLevel: 'low' } } : /^gemini-2\.5-flash/.test(m) ? { thinkingConfig: { thinkingBudget: 0 } } : {};
 export const PROVIDERS = {
   gemini: {
     name: 'Google Gemini', get: 'https://aistudio.google.com/apikey', note: 'Has a free tier. The simplest one to start with.',
-    async models(k) { const j = await ask('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': k } }); const l = j.models.filter(m => m.supportedGenerationMethods?.includes('generateContent') && /^models\/gemini-/.test(m.name) && !/image|tts|audio|live|embedding|robotics|computer|exp/.test(m.name)).map(m => m.name.slice(7)); const s = l.filter(x => /^gemini-[\d.]+-flash$/.test(x)), p = l.filter(x => /flash/.test(x) && !/lite/.test(x)); return [...new Set([...newest(s), ...newest(p), ...newest(l)])]; },
-    req: (k, m, sys, msgs, o) => [`https://generativelanguage.googleapis.com/v1beta/models/${m}:streamGenerateContent?alt=sse`, { ...J, 'x-goog-api-key': k }, { ...(sys ? { systemInstruction: { parts: [{ text: sys }] } } : {}), contents: msgs.map(x => ({ role: x.role === 'assistant' ? 'model' : 'user', parts: [...(x.images || []).map(i => ({ inlineData: { mimeType: i.type, data: i.data } })), { text: x.content }] })), generationConfig: o.json ? { responseMimeType: 'application/json' } : {} }],
+    async models(k) { const j = await ask('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': k } }); const l = j.models.filter(m => m.supportedGenerationMethods?.includes('generateContent') && /^models\/gemini-/.test(m.name) && !/image|tts|audio|live|embedding|robotics|computer|exp/.test(m.name)).map(m => m.name.slice(7)); const s = l.filter(x => /^gemini-[\d.]+-flash$/.test(x)), p = l.filter(x => /flash/.test(x) && !/lite/.test(x)); const q = l.filter(x => /^gemini-[\d.]+-flash-lite$/.test(x)); return [...new Set([...newest(s), ...newest(q), ...newest(p), ...newest(l)])]; },
+    req: (k, m, sys, msgs, o) => [`https://generativelanguage.googleapis.com/v1beta/models/${m}:streamGenerateContent?alt=sse`, { ...J, 'x-goog-api-key': k }, { ...(sys ? { systemInstruction: { parts: [{ text: sys }] } } : {}), contents: msgs.map(x => ({ role: x.role === 'assistant' ? 'model' : 'user', parts: [...(x.images || []).map(i => ({ inlineData: { mimeType: i.type, data: i.data } })), { text: x.content }] })), generationConfig: { ...(o.json ? { responseMimeType: 'application/json' } : {}), ...think(m, o) } }],
     text: d => { if (d.promptFeedback?.blockReason) throw err('refused'); return (d.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join(''); }
   },
   openai: oai('OpenAI', 'https://platform.openai.com/api-keys', 'Paid by use. The key behind ChatGPT models.', 'https://api.openai.com/v1', l => { const g = l.filter(x => /^gpt-[\d.]+(-mini)?$/.test(x)); return [...newest(g.filter(x => /mini/.test(x))), ...newest(g.filter(x => !/mini/.test(x)))]; }),
@@ -42,16 +45,20 @@ async function net(u, o) { try { return await fetch(u, o); } catch (e) { throw e
 async function ask(u, o) { return (await check(await net(u, o))).json(); }
 export async function stream(provider, key, model, sys, msgs, o = {}) {
   const P = PROVIDERS[provider], [u, headers, body] = P.req(key, model, sys, msgs, o);
-  const r = await check(await net(u, { method: 'POST', headers, body: JSON.stringify(body), signal: o.signal }));
-  if (/json/.test(r.headers.get('content-type') || '')) { const t = P.text(await r.json()); if (!t) throw err('refused'); o.onText?.(t, t); return t; }
+  // nothing back in time: give up on this model so the next one can answer
+  const stop = new AbortController(), limit = o.first ? setTimeout(() => stop.abort(), o.first) : 0, slow = e => { throw stop.signal.aborted ? err('busy', 'slow') : e; };
+  let r;
+  try { r = await check(await net(u, { method: 'POST', headers, body: JSON.stringify(body), signal: stop.signal })); }
+  catch (e) { clearTimeout(limit); if (e.code === 'request' && body.generationConfig?.thinkingConfig) { plain.add(model); return stream(provider, key, model, sys, msgs, o); } slow(e); }
+  if (/json/.test(r.headers.get('content-type') || '')) { clearTimeout(limit); const t = P.text(await r.json()); if (!t) throw err('refused'); o.onText?.(t, t); return t; }
   const rd = r.body.getReader(), td = new TextDecoder(); let buf = '', out = '';
   for (; ;) {
-    const { done, value } = await rd.read(); buf += done ? '\n' : td.decode(value, { stream: true });
+    const { done, value } = await rd.read().catch(slow); buf += done ? '\n' : td.decode(value, { stream: true });
     let i; while ((i = buf.indexOf('\n')) >= 0) {
       const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!l.startsWith('data:')) continue; const s = l.slice(5).trim(); if (!s || s === '[DONE]') continue;
-      let d; try { d = JSON.parse(s); } catch { continue; } const t = P.text(d); if (t) { out += t; o.onText?.(t, out); }
+      let d; try { d = JSON.parse(s); } catch { continue; } const t = P.text(d); if (t) { clearTimeout(limit); out += t; o.onText?.(t, out); }
     }
     if (done) break;
   }
-  if (!out) throw err('refused'); return out;
+  clearTimeout(limit); if (!out) throw err('refused'); return out;
 }
